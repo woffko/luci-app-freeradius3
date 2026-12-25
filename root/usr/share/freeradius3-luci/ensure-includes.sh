@@ -8,7 +8,9 @@
 RADDB=/etc/freeradius3
 CLIENTS="$RADDB/clients.conf"
 AUTHORIZE="$RADDB/mods-config/files/authorize"
+# shellcheck disable=SC2016
 CLIENTS_LINE='$INCLUDE /etc/freeradius3/luci/clients.conf'
+# shellcheck disable=SC2016
 USERS_LINE='$INCLUDE /etc/freeradius3/luci/users'
 MARKER='# Managed by luci-app-freeradius3'
 

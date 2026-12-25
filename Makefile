@@ -2,7 +2,8 @@
 
 include $(TOPDIR)/rules.mk
 
-PKG_VERSION:=0.4.1
+PKG_NAME:=luci-app-freeradius3
+PKG_VERSION:=0.4.2
 PKG_RELEASE:=1
 
 LUCI_TITLE:=LuCI support for FreeRADIUS3
@@ -25,7 +26,7 @@ define Package/luci-app-freeradius3/postinst
 	chmod 600 /etc/config/freeradius3 2>/dev/null
 	rm -f /tmp/luci-indexcache.*
 	rm -rf /tmp/luci-modulecache/
-	/etc/init.d/rpcd reload 2>/dev/null
+	/etc/init.d/rpcd restart 2>/dev/null || /etc/init.d/rpcd reload 2>/dev/null
 }
 exit 0
 endef
@@ -38,7 +39,7 @@ define Package/luci-app-freeradius3/postrm
 	rm -f /etc/rc.d/S49freeradius3-luci /etc/rc.d/K49freeradius3-luci
 	rm -f /tmp/luci-indexcache.*
 	rm -rf /tmp/luci-modulecache/
-	/etc/init.d/rpcd reload 2>/dev/null
+	/etc/init.d/rpcd restart 2>/dev/null || /etc/init.d/rpcd reload 2>/dev/null
 }
 exit 0
 endef

@@ -86,6 +86,15 @@ function to_string(value) {
 	return sprintf('%s', value);
 }
 
+function to_uint(value) {
+	value = trim(to_string(value));
+
+	if (match(value, UINT_RE) == null)
+		return 0;
+
+	return int(value);
+}
+
 function error_message(e) {
 	let msg = null;
 
@@ -283,89 +292,89 @@ function validate_model(model) {
 	const seen_user = {};
 
 	if (model.main.ipaddr != '' && !valid_ip(model.main.ipaddr, false))
-		push(errors, `监听地址无效：${model.main.ipaddr}`);
+		push(errors, `Invalid listen address: ${model.main.ipaddr}`);
 
-	if (!valid_text(model.main.options, 512))
-		push(errors, '附加启动参数过长或包含控制字符');
+	if (!valid_text(model.main.options, 512) || match(to_string(model.main.options ?? ''), /[;|&`$<>]/))
+		push(errors, 'Additional startup options are too long or contain invalid characters');
 
 	const state_dir = trim(model.main.state_dir ?? '');
 
-	if (state_dir != '' && (substr(state_dir, 0, 1) != '/' || !valid_text(state_dir, 256)))
-		push(errors, '计费统计保存目录必须是以 / 开头的绝对路径，长度不超过 256 且不能包含控制字符');
+	if (state_dir != '' && (substr(state_dir, 0, 1) != '/' || !valid_text(state_dir, 256) || index(state_dir, '..') >= 0 || match(state_dir, /^\/(etc\/freeradius3|var|mnt|opt)(\/|$)/) == null))
+		push(errors, 'Accounting state directory must be an absolute path under /etc/freeradius3, /var, /mnt, or /opt without ".."');
 
 	const history_days = trim(to_string(model.main.history_days ?? ''));
 
 	if (history_days != '' && (match(history_days, /^[0-9]+$/) == null || to_uint(history_days) > 3650))
-		push(errors, '历史保留天数必须是 0-3650 的整数（0 表示不自动清理）');
+		push(errors, 'History retention days must be an integer between 0 and 3650 (0 disables pruning)');
 
 	for (let c in model.clients) {
 		if (!c.enabled)
 			continue;
 
-		const label = c.name != '' ? c.name : '(未命名)';
+		const label = c.name != '' ? c.name : '(unnamed)';
 		const client_key = 'c:' + c.name;
 
 		if (match(c.name, CLIENT_NAME_RE) == null) {
-			push(errors, `客户端 ${label}：名称只能包含字母、数字、点、下划线、连字符，长度 1-64`);
+			push(errors, `Client ${label}: name must be 1-64 characters (letters, digits, dot, underscore, hyphen)`);
 		}
 		else if (lc(c.name) == 'localhost' || lc(c.name) == 'localhost_ipv6') {
-			push(errors, `客户端 ${label}：与系统内置客户端名称冲突`);
+			push(errors, `Client ${label}: conflicts with built-in client name`);
 		}
 		else if (seen_client[client_key]) {
-			push(errors, `客户端 ${label}：名称重复`);
+			push(errors, `Client ${label}: duplicate name`);
 		}
 		else {
 			seen_client[client_key] = true;
 		}
 
 		if (!valid_ip(c.ipaddr, true)) {
-			push(errors, `客户端 ${label}：IP 地址或网段无效`);
+			push(errors, `Client ${label}: invalid IP address or CIDR`);
 		}
 		else if (c.ipaddr == '127.0.0.1' || c.ipaddr == '::1') {
-			push(errors, `客户端 ${label}：${c.ipaddr} 已被系统内置 localhost 客户端占用`);
+			push(errors, `Client ${label}: ${c.ipaddr} is reserved by the built-in localhost client`);
 		}
 		else if (seen_ip['i:' + c.ipaddr]) {
-			push(errors, `客户端 ${label}：IP 地址或网段与其他客户端重复`);
+			push(errors, `Client ${label}: duplicate IP address or subnet`);
 		}
 		else {
 			seen_ip['i:' + c.ipaddr] = true;
 		}
 
 		if (length(to_string(c.secret)) == 0 || !valid_text(c.secret, 128))
-			push(errors, `客户端 ${label}：密钥不能为空、不能超过 128 字符且不能包含控制字符`);
+			push(errors, `Client ${label}: shared secret must be 1-128 printable characters`);
 	}
 
 	for (let u in model.users) {
 		if (!u.enabled)
 			continue;
 
-		const label = u.username != '' ? u.username : '(未命名)';
+		const label = u.username != '' ? u.username : '(unnamed)';
 		const user_key = 'u:' + u.username;
 
 		if (match(u.username, USERNAME_RE) == null) {
-			push(errors, `用户 ${label}：用户名只能包含字母、数字、点、下划线、@、+、连字符，长度 1-64`);
+			push(errors, `User ${label}: username must be 1-64 characters (letters, digits, ., _, @, +, -)`);
 		}
 		else if (lc(u.username) == 'default') {
-			push(errors, `用户 ${label}：DEFAULT 是 FreeRADIUS 保留字，不能作为用户名`);
+			push(errors, `User ${label}: DEFAULT is a reserved FreeRADIUS keyword`);
 		}
 		else if (seen_user[user_key]) {
-			push(errors, `用户 ${label}：用户名重复`);
+			push(errors, `User ${label}: duplicate username`);
 		}
 		else {
 			seen_user[user_key] = true;
 		}
 
 		if (length(to_string(u.password)) == 0 || !valid_text(u.password, 128))
-			push(errors, `用户 ${label}：密码不能为空、不能超过 128 字符且不能包含控制字符`);
+			push(errors, `User ${label}: password must be 1-128 printable characters`);
 
 		if (u.vlan != '' && !is_uint(u.vlan, 1, 4094))
-			push(errors, `用户 ${label}：VLAN 必须是 1-4094 的整数`);
+			push(errors, `User ${label}: VLAN must be an integer between 1 and 4094`);
 
 		if (u.session_timeout != '' && !is_uint(u.session_timeout, 1, 2147483647))
-			push(errors, `用户 ${label}：Session-Timeout 必须是正整数（秒）`);
+			push(errors, `User ${label}: Session-Timeout must be a positive integer (seconds)`);
 
 		if (u.simultaneous_use != '' && !is_uint(u.simultaneous_use, 1, 2147483647))
-			push(errors, `用户 ${label}：同时在线数必须是正整数`);
+			push(errors, `User ${label}: Simultaneous-Use must be a positive integer`);
 
 		for (let a in u.attributes) {
 			const item = to_string(a);
@@ -374,7 +383,7 @@ function validate_model(model) {
 				continue;
 
 			if (!valid_text(item, 512))
-				push(errors, `用户 ${label}：回复属性 "${item}" 过长或包含控制字符`);
+				push(errors, `User ${label}: reply attribute "${item}" is too long or contains control characters`);
 		}
 	}
 
@@ -522,10 +531,10 @@ function restore_file(snap) {
 
 	if (snap.inplace) {
 		if (!write_file_inplace(snap.path, snap.content))
-			die(`恢复失败：${snap.path}`);
+			die(`Failed to restore: ${snap.path}`);
 	}
 	else if (!write_file(snap.path, snap.content, snap.mode)) {
-		die(`恢复失败：${snap.path}`);
+		die(`Failed to restore: ${snap.path}`);
 	}
 }
 
@@ -540,7 +549,7 @@ function store_failed_uci(attempted) {
 		write_file(FAILED_UCI, attempted, 0o600);
 	}
 	catch (e) {
-		// 保存诊断副本失败不应影响回滚
+		// Failure to save diagnostic copy must not abort rollback
 	}
 }
 
@@ -622,7 +631,7 @@ function restart_service_checked() {
 
 function run_config_check() {
 	if (!access(RADIUSD))
-		return { rc: -1, output: '未找到 /usr/sbin/radiusd\n' };
+		return { rc: -1, output: '/usr/sbin/radiusd not found\n' };
 
 	return run_cmd(`${RADIUSD} -XC 2>&1`);
 }
@@ -656,10 +665,10 @@ function rollback_apply(snaps, was_running, last_good, attempted_uci, service_to
 	if (last_good != null) {
 		try {
 			if (!write_file(UCI_FILE, last_good, 0o600))
-				push(errors, '恢复 UCI 配置失败');
+				push(errors, 'Failed to restore UCI configuration');
 		}
 		catch (e) {
-			push(errors, '恢复 UCI 配置失败：' + error_message(e));
+			push(errors, 'Failed to restore UCI configuration: ' + error_message(e));
 		}
 	}
 
@@ -668,10 +677,10 @@ function rollback_apply(snaps, was_running, last_good, attempted_uci, service_to
 			run_init('restart');
 
 			if (!wait_for_service(true, 10))
-				push(errors, '旧配置已恢复，但服务未能重新启动');
+				push(errors, 'Previous configuration restored, but service failed to restart');
 		}
 		catch (e) {
-			push(errors, '恢复旧服务失败：' + error_message(e));
+			push(errors, 'Failed to restore previous service state: ' + error_message(e));
 		}
 	}
 
@@ -680,30 +689,30 @@ function rollback_apply(snaps, was_running, last_good, attempted_uci, service_to
 
 function apply_config() {
 	if (!access(RADIUSD))
-		return failure('未找到 /usr/sbin/radiusd，请先安装 freeradius3-default');
+		return failure('/usr/sbin/radiusd not found; install freeradius3-default first');
 
 	if (!access(INIT))
-		return failure('未找到 /etc/init.d/radiusd，请先安装 freeradius3');
+		return failure('/etc/init.d/radiusd not found; install freeradius3 first');
 
 	if (!access(CLIENTS_FILE))
-		return failure('未找到 /etc/freeradius3/clients.conf，请先安装 freeradius3');
+		return failure('/etc/freeradius3/clients.conf not found; install freeradius3 first');
 
 	if (!access(AUTHORIZE_FILE))
-		return failure('未找到 /etc/freeradius3/mods-config/files/authorize，请安装 freeradius3-mod-files');
+		return failure('/etc/freeradius3/mods-config/files/authorize not found; install freeradius3-mod-files');
 
 	const uc = cursor();
 
 	if (!uc.load(CONFIG))
-		return failure(`无法读取 /etc/config/${CONFIG}`);
+		return failure(`Unable to read /etc/config/${CONFIG}`);
 
 	const model = read_model(uc);
 	const errors = validate_model(model);
 
 	if (length(errors) > 0)
-		return { ok: false, error: '配置校验失败', errors };
+		return { ok: false, error: 'Configuration validation failed', errors };
 
 	if (!uc.commit(CONFIG))
-		return failure('保存 UCI 配置失败');
+		return failure('Failed to save UCI configuration');
 
 	const was_running = service_running();
 	const attempted_uci = readfile(UCI_FILE);
@@ -723,10 +732,10 @@ function apply_config() {
 	try {
 		if (!ensure_dir(LUCI_DIR) || !ensure_dir(BACKUP_DIR) ||
 		    !ensure_dir(LAST_GOOD_DIR) || !ensure_dir(FAILED_DIR))
-			die('无法创建配置目录 /etc/freeradius3/luci');
+			die('Unable to create directory /etc/freeradius3/luci');
 
 		if (!ensure_dir('/etc/default'))
-			die('无法创建目录 /etc/default');
+			die('Unable to create directory /etc/default');
 
 		const pre_default = snaps[2].content;
 
@@ -734,7 +743,7 @@ function apply_config() {
 		    match(pre_default, /Managed by luci-app-freeradius3/) == null &&
 		    !access(ORIG_RADIUSD_DEFAULT)) {
 			if (!write_file(ORIG_RADIUSD_DEFAULT, pre_default, 0o600))
-				die('备份原始 /etc/default/radiusd 失败');
+				die('Failed to back up original /etc/default/radiusd');
 		}
 
 		const clients_fragment = render_clients(model.clients);
@@ -744,19 +753,19 @@ function apply_config() {
 		const authorize = ensure_include(snaps[4].content, INCLUDE_USERS);
 
 		if (!write_file(CLIENTS_FRAGMENT, clients_fragment, 0o600))
-			die('写入客户端配置失败');
+			die('Failed to write clients configuration');
 
 		if (!write_file(USERS_FRAGMENT, users_fragment, 0o600))
-			die('写入用户配置失败');
+			die('Failed to write users configuration');
 
 		if (!write_file_inplace(CLIENTS_FILE, clients_conf))
-			die('写入 clients.conf 失败');
+			die('Failed to update clients.conf');
 
 		if (!write_file_inplace(AUTHORIZE_FILE, authorize))
-			die('写入 authorize 失败');
+			die('Failed to update authorize file');
 
 		if (!write_file(RADIUSD_DEFAULT, radiusd_default, 0o600))
-			die('写入 /etc/default/radiusd 失败');
+			die('Failed to write /etc/default/radiusd');
 
 		chmod(UCI_FILE, 0o600);
 		chmod(LUCI_DIR, 0o700);
@@ -772,7 +781,7 @@ function apply_config() {
 
 			return {
 				ok: false,
-				error: 'FreeRADIUS 配置检查失败',
+				error: 'FreeRADIUS configuration check failed',
 				rc: chk.rc,
 				check_output: chk_out.text,
 				check_truncated: chk_out.truncated,
@@ -795,7 +804,7 @@ function apply_config() {
 
 				return {
 					ok: false,
-					error: '新配置通过检查但服务重启失败，已回滚',
+					error: 'Configuration passed check but service restart failed; rolled back',
 					rc: rs.rc,
 					check_output: chk_out.text,
 					check_truncated: chk_out.truncated,
@@ -811,10 +820,10 @@ function apply_config() {
 		}
 
 		if (attempted_uci == null)
-			die('无法读取 /etc/config/freeradius3');
+			die('Unable to read /etc/config/freeradius3');
 
 		if (!write_file(LAST_GOOD_UCI, attempted_uci, 0o600))
-			die('保存上次成功配置快照失败');
+			die('Failed to save last-good configuration snapshot');
 
 		return {
 			ok: true,
@@ -831,7 +840,7 @@ function apply_config() {
 
 		return {
 			ok: false,
-			error: '应用配置失败：' + error_message(e),
+			error: 'Failed to apply configuration: ' + error_message(e),
 			rolled_back: length(rb_errors) == 0,
 			uci_rolled_back: last_good != null,
 			rollback_errors: rb_errors,
@@ -871,7 +880,7 @@ function get_status() {
 
 function service_action(action) {
 	if (type(action) != 'string' || match(action, ACTION_RE) == null)
-		return failure('不支持的服务操作');
+		return failure('Unsupported service action');
 
 	const r = run_init(action);
 	const out = clip_output(r.output, ACTION_OUTPUT_LIMIT);
@@ -884,17 +893,17 @@ function service_action(action) {
 
 		running = up;
 		ok = ok && up;
-		error = action == 'start' ? '服务启动失败' : '服务重启失败';
+		error = action == 'start' ? 'Failed to start service' : 'Failed to restart service';
 	}
 	else if (action == 'stop') {
 		const down = wait_for_service(false, 5);
 
 		running = service_running();
 		ok = ok && down;
-		error = '服务停止失败';
+		error = 'Failed to stop service';
 	}
 	else {
-		error = action == 'enable' ? '设置开机自启失败' : '取消开机自启失败';
+		error = action == 'enable' ? 'Failed to enable service at boot' : 'Failed to disable service at boot';
 	}
 
 	return {
@@ -946,7 +955,7 @@ function parse_config_scalar(raw) {
 				i++;
 
 				if (i >= length(raw))
-					die('配置值中的转义不完整');
+					die('Incomplete escape sequence in configuration value');
 
 				out += substr(raw, i, 1);
 				i++;
@@ -962,7 +971,7 @@ function parse_config_scalar(raw) {
 		}
 
 		if (!closed)
-			die('配置值的引号未闭合');
+			die('Unterminated quote in configuration value');
 
 		return out;
 	}
@@ -973,7 +982,7 @@ function parse_config_scalar(raw) {
 		raw = trim(substr(raw, 0, hash));
 
 	if (match(raw, /[[:space:]]/))
-		die('未加引号的配置值包含空白');
+		die('Unquoted configuration value contains whitespace');
 
 	return raw;
 }
@@ -1025,18 +1034,18 @@ function eap_cert_config() {
 	const content = readfile(EAP_CONFIG);
 
 	if (content == null)
-		die('未找到 /etc/freeradius3/mods-enabled/eap，请先安装 freeradius3-mod-eap');
+		die('/etc/freeradius3/mods-enabled/eap not found; install freeradius3-mod-eap first');
 
 	const found = read_eap_assignments(content);
 
 	if (length(found.certificate_file) != 1)
-		die('eap 配置中 certificate_file 的配置与预期不符（需要恰好一处有效设置）');
+		die('Unexpected certificate_file configuration in mods-enabled/eap (expected exactly one entry)');
 
 	if (length(found.private_key_file) != 1)
-		die('eap 配置中 private_key_file 的配置与预期不符（需要恰好一处有效设置）');
+		die('Unexpected private_key_file configuration in mods-enabled/eap (expected exactly one entry)');
 
 	if (length(found.ca_file) != 1)
-		die('eap 配置中 ca_file 的配置与预期不符（需要恰好一处有效设置）');
+		die('Unexpected ca_file configuration in mods-enabled/eap (expected exactly one entry)');
 
 	let certificate_file, private_key_file, ca_file;
 
@@ -1046,20 +1055,20 @@ function eap_cert_config() {
 		ca_file = parse_config_scalar(found.ca_file[0].raw);
 	}
 	catch (e) {
-		die('解析 eap 证书路径失败：' + error_message(e));
+		die('Failed to parse EAP certificate path: ' + error_message(e));
 	}
 
 	if (!in_list(SERVER_PATH_VALUES, certificate_file) ||
 	    !in_list(SERVER_PATH_VALUES, private_key_file))
-		die('eap 的 certificate_file / private_key_file 不是原厂的 certs/server.pem，暂不支持管理证书');
+		die('EAP certificate_file / private_key_file does not point to default certs/server.pem');
 
 	if (!in_list(CA_PATH_VALUES, ca_file))
-		die('eap 的 ca_file 不是原厂的 certs/ca.pem，暂不支持管理证书');
+		die('EAP ca_file does not point to default certs/ca.pem');
 
 	let password = null;
 
 	if (length(found.private_key_password) > 1)
-		die('eap 配置中存在多个 private_key_password，暂不支持');
+		die('Multiple private_key_password entries in mods-enabled/eap are not supported');
 
 	if (length(found.private_key_password) == 1) {
 		let value;
@@ -1068,15 +1077,15 @@ function eap_cert_config() {
 			value = parse_config_scalar(found.private_key_password[0].raw);
 		}
 		catch (e) {
-			die('解析 eap 的 private_key_password 失败：' + error_message(e));
+			die('Failed to parse EAP private_key_password: ' + error_message(e));
 		}
 
 		if (value != '') {
 			if (index(value, '${') >= 0 || index(value, '%{') >= 0)
-				die('eap 的 private_key_password 使用了变量引用，暂不支持');
+				die('Variable references in EAP private_key_password are not supported');
 
 			if (match(value, CONTROL_CHAR_RE))
-				die('eap 的 private_key_password 包含控制字符，暂不支持');
+				die('Control characters in EAP private_key_password are not supported');
 
 			password = value;
 		}
@@ -1095,7 +1104,7 @@ function cert_temp_dir() {
 	const dir = trim(res.output);
 
 	if (res.rc != 0 || dir == '')
-		die('无法创建证书处理临时目录');
+		die('Unable to create temporary directory for certificate processing');
 
 	chmod(dir, 0o700);
 
@@ -1124,10 +1133,10 @@ function temp_write(dir, name, content, mode) {
 	const path = dir + '/' + name;
 
 	if (writefile(path, content) == null)
-		die(`写入临时文件失败：${name}`);
+		die(`Failed to write temporary file: ${name}`);
 
 	if (mode != null && !chmod(path, mode))
-		die(`设置临时文件权限失败：${name}`);
+		die(`Failed to set temporary file permissions: ${name}`);
 
 	return path;
 }
@@ -1284,50 +1293,50 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 
 	try {
 		if (type(ca_pem) != 'string')
-			die('请提供 CA 证书（PEM）');
+			die('Please provide a CA certificate (PEM)');
 
 		if (type(cert_pem) != 'string')
-			die('请提供服务器证书链（PEM）');
+			die('Please provide a server certificate chain (PEM)');
 
 		if (type(key_pem) != 'string')
-			die('请提供服务器私钥（PEM）');
+			die('Please provide a server private key (PEM)');
 
 		if (key_password == null)
 			key_password = '';
 
 		if (type(key_password) != 'string')
-			die('私钥密码格式无效');
+			die('Invalid private key password format');
 
 		if (!valid_text(key_password, MAX_KEY_PASSWORD_LENGTH))
-			die('私钥密码不能包含控制字符');
+			die('Private key password cannot contain control characters');
 
 		if (length(key_password) > MAX_KEY_PASSWORD_LENGTH)
-			die('私钥密码不能超过 256 字符');
+			die('Private key password cannot exceed 256 characters');
 
 		ca_pem = trim(ca_pem);
 		cert_pem = trim(cert_pem);
 		key_pem = trim(key_pem);
 
 		if (length(ca_pem) == 0 || length(ca_pem) > MAX_PEM_SIZE)
-			die('CA 证书为空或超过 64KB');
+			die('CA certificate is empty or exceeds 64 KB');
 
 		if (length(cert_pem) == 0 || length(cert_pem) > MAX_PEM_SIZE)
-			die('服务器证书链为空或超过 64KB');
+			die('Server certificate chain is empty or exceeds 64 KB');
 
 		if (length(key_pem) == 0 || length(key_pem) > MAX_PEM_SIZE)
-			die('服务器私钥为空或超过 64KB');
+			die('Server private key is empty or exceeds 64 KB');
 
 		if (index(ca_pem, '-----BEGIN CERTIFICATE-----') < 0 || index(ca_pem, 'PRIVATE KEY') >= 0)
-			die('CA 证书必须是只包含证书的 PEM 文件');
+			die('CA certificate must be a PEM file containing only certificates');
 
 		if (index(cert_pem, '-----BEGIN CERTIFICATE-----') < 0 || index(cert_pem, 'PRIVATE KEY') >= 0)
-			die('服务器证书链必须是只包含证书的 PEM 文件');
+			die('Server certificate chain must be a PEM file containing only certificates');
 
 		if (index(key_pem, 'PRIVATE KEY') < 0 || index(key_pem, 'CERTIFICATE') >= 0)
-			die('服务器私钥必须是只包含私钥的 PEM 文件');
+			die('Server private key must be a PEM file containing only a private key');
 
 		if (!access(OPENSSL))
-			die('未找到 /usr/bin/openssl，请安装 openssl-util');
+			die('/usr/bin/openssl not found; install openssl-util');
 
 		const eap = eap_cert_config();
 
@@ -1340,12 +1349,12 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 		const ca_info = cert_read_info(ca_in);
 
 		if (!ca_info.valid)
-			die('CA 证书无法解析');
+			die('Unable to parse CA certificate');
 
 		const server_info = cert_read_info(chain_in);
 
 		if (!server_info.valid)
-			die('服务器证书链无法解析');
+			die('Unable to parse server certificate chain');
 
 		let passin = '-passin pass:';
 
@@ -1359,24 +1368,24 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 		let r = run_cmd(`${OPENSSL} pkey -in ${shellquote(key_in)} ${passin} -out ${shellquote(plain_key)} 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('服务器私钥无法解密或格式不支持（请检查私钥密码）', r.output);
+			cert_command_failed('Unable to decrypt server private key or unsupported format (check password)', r.output);
 
 		r = run_cmd(`${OPENSSL} x509 -in ${shellquote(chain_in)} -noout -pubkey 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('无法读取服务器证书公钥', r.output);
+			cert_command_failed('Unable to extract public key from server certificate', r.output);
 
 		const cert_pub = extract_pem_block(r.output, 'PUBLIC KEY');
 
 		r = run_cmd(`${OPENSSL} pkey -in ${shellquote(plain_key)} -pubout 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('无法读取服务器私钥公钥', r.output);
+			cert_command_failed('Unable to extract public key from server private key', r.output);
 
 		const key_pub = extract_pem_block(r.output, 'PUBLIC KEY');
 
 		if (cert_pub == null || key_pub == null || cert_pub != key_pub)
-			die('服务器私钥与服务器证书不匹配');
+			die('Server private key does not match server certificate');
 
 		let final_key = null;
 		let pw_expected_path = null;
@@ -1389,7 +1398,7 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 			r = run_cmd(`${OPENSSL} pkey -in ${shellquote(plain_key)} -aes256 -passout file:${shellquote(pw_expected_path)} -out ${shellquote(final_key_path)} 2>&1`);
 
 			if (r.rc != 0)
-				cert_command_failed('按 eap 配置重新加密私钥失败', r.output);
+				cert_command_failed('Failed to re-encrypt private key according to EAP configuration', r.output);
 
 			final_key = readfile(final_key_path);
 		}
@@ -1398,12 +1407,12 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 		}
 
 		if (final_key == null)
-			die('读取最终私钥失败');
+			die('Failed to read processed private key');
 
 		final_key = trim(final_key);
 
 		if (index(final_key, 'PRIVATE KEY') < 0)
-			die('最终私钥格式异常');
+			die('Unexpected format in processed private key');
 
 		const server_pem = cert_pem + '\n' + final_key + '\n';
 		const ca_out = ca_pem + '\n';
@@ -1414,7 +1423,7 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 		r = run_cmd(`${OPENSSL} x509 -in ${shellquote(server_final)} -noout 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('合并后的 server.pem 无法解析证书', r.output);
+			cert_command_failed('Failed to parse certificate in combined server.pem', r.output);
 
 		const final_passin = eap.password_present
 			? `-passin file:${shellquote(pw_expected_path)}`
@@ -1423,12 +1432,12 @@ function prepare_certificates(ca_pem, cert_pem, key_pem, key_password) {
 		r = run_cmd(`${OPENSSL} pkey -in ${shellquote(server_final)} ${final_passin} -noout 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('合并后的 server.pem 无法读取私钥（与 eap 密码不匹配）', r.output);
+			cert_command_failed('Failed to read private key from combined server.pem (EAP password mismatch)', r.output);
 
 		r = run_cmd(`${OPENSSL} x509 -in ${shellquote(ca_final)} -noout 2>&1`);
 
 		if (r.rc != 0)
-			cert_command_failed('CA 证书无法解析', r.output);
+			cert_command_failed('Unable to parse CA certificate', r.output);
 
 		result = {
 			ok: true,
@@ -1468,10 +1477,10 @@ function rollback_cert_apply(snaps, was_running, service_touched) {
 			run_init('restart');
 
 			if (!wait_for_service(true, 10))
-				push(errors, '旧证书已恢复，但服务未能重新启动');
+				push(errors, 'Previous certificates restored, but service failed to restart');
 		}
 		catch (e) {
-			push(errors, '恢复旧服务失败：' + error_message(e));
+			push(errors, 'Failed to restore previous service state: ' + error_message(e));
 		}
 	}
 
@@ -1483,10 +1492,10 @@ function cert_apply(args) {
 		args = {};
 
 	if (!access(RADIUSD))
-		return failure('未找到 /usr/sbin/radiusd，请先安装 freeradius3-default');
+		return failure('/usr/sbin/radiusd not found; install freeradius3-default first');
 
 	if (!access(INIT))
-		return failure('未找到 /etc/init.d/radiusd，请先安装 freeradius3');
+		return failure('/etc/init.d/radiusd not found; install freeradius3 first');
 
 	const prep = prepare_certificates(
 		args.ca_pem ?? '',
@@ -1508,13 +1517,13 @@ function cert_apply(args) {
 
 	try {
 		if (!ensure_dir(CERTS_DIR))
-			die('无法创建证书目录 /etc/freeradius3/certs');
+			die('Unable to create /etc/freeradius3/certs');
 
 		if (!write_file(CA_FILE, prep.ca_pem, 0o644))
-			die('写入 CA 证书失败');
+			die('Failed to write CA certificate');
 
 		if (!write_file(SERVER_FILE, prep.server_pem, 0o600))
-			die('写入服务器证书与私钥失败');
+			die('Failed to write server certificate and private key');
 
 		const chk = run_config_check();
 		const chk_out = clip_output(chk.output, CHECK_OUTPUT_LIMIT);
@@ -1524,7 +1533,7 @@ function cert_apply(args) {
 
 			return {
 				ok: false,
-				error: 'FreeRADIUS 配置检查失败',
+				error: 'FreeRADIUS configuration check failed',
 				rc: chk.rc,
 				check_output: chk_out.text,
 				check_truncated: chk_out.truncated,
@@ -1545,7 +1554,7 @@ function cert_apply(args) {
 
 				return {
 					ok: false,
-					error: '新证书通过检查但服务重启失败，已回滚',
+					error: 'New certificates passed check but service restart failed; rolled back',
 					rc: rs.rc,
 					check_output: chk_out.text,
 					check_truncated: chk_out.truncated,
@@ -1563,24 +1572,24 @@ function cert_apply(args) {
 		if (snaps[0].exists || snaps[1].exists) {
 			try {
 				if (!ensure_dir(CERTS_BACKUP_DIR))
-					die('无法创建证书备份目录');
+					die('Unable to create certificate backup directory');
 
 				if (snaps[0].exists &&
 				    !write_file(CERTS_BACKUP_DIR + '/ca.pem', snaps[0].content, 0o644))
-					die('备份旧 CA 证书失败');
+					die('Failed to back up previous CA certificate');
 
 				if (snaps[1].exists &&
 				    !write_file(CERTS_BACKUP_DIR + '/server.pem', snaps[1].content, 0o600))
-					die('备份旧服务器证书失败');
+					die('Failed to back up previous server certificate');
 			}
 			catch (e) {
-				push(warnings, '备份旧证书失败：' + error_message(e));
+				push(warnings, 'Failed to back up previous certificates: ' + error_message(e));
 			}
 		}
 
 		try {
 			if (!ensure_dir(LUCI_DIR))
-				die('无法创建目录 /etc/freeradius3/luci');
+				die('Unable to create /etc/freeradius3/luci');
 
 			const marker = sprintf('%J\n', {
 				ca_fingerprint: prep.ca_info.fingerprint,
@@ -1588,10 +1597,10 @@ function cert_apply(args) {
 			});
 
 			if (!write_file(CERT_MARKER, marker, 0o600))
-				die('写入证书状态标记失败');
+				die('Failed to write certificate status marker');
 		}
 		catch (e) {
-			push(warnings, '保存证书状态标记失败：' + error_message(e));
+			push(warnings, 'Failed to save certificate status marker: ' + error_message(e));
 		}
 
 		return {
@@ -1613,7 +1622,7 @@ function cert_apply(args) {
 
 		return {
 			ok: false,
-			error: '应用证书失败：' + error_message(e),
+			error: 'Failed to apply certificates: ' + error_message(e),
 			rolled_back: length(rb_errors) == 0,
 			rollback_errors: rb_errors,
 			running: service_running()
@@ -1623,7 +1632,7 @@ function cert_apply(args) {
 
 function cert_status() {
 	if (!access(OPENSSL))
-		return failure('未找到 /usr/bin/openssl，请安装 openssl-util');
+		return failure('/usr/bin/openssl not found; install openssl-util');
 
 	const result = {
 		ok: true,
@@ -1694,7 +1703,7 @@ function cert_status() {
 				info.key_error = key.error;
 		}
 		else if (info.valid) {
-			info.key_error = 'eap 配置不兼容，无法验证私钥';
+			info.key_error = 'Incompatible EAP configuration; unable to verify private key';
 		}
 
 		result.server = info;
@@ -1728,10 +1737,10 @@ function cert_get_ca() {
 	const pem = readfile(CA_FILE);
 
 	if (pem == null)
-		return failure('尚未安装 CA 证书');
+		return failure('No CA certificate installed');
 
 	if (length(pem) > MAX_PEM_SIZE)
-		return failure('CA 证书文件过大');
+		return failure('CA certificate file is too large');
 
 	return { ok: true, pem };
 }
@@ -1769,15 +1778,15 @@ function log_file_config() {
 	const content = readfile(RADIUSD_CONF);
 
 	if (content == null)
-		return { ok: false, error: '未找到 /etc/freeradius3/radiusd.conf' };
+		return { ok: false, error: '/etc/freeradius3/radiusd.conf not found' };
 
 	const found = read_active_assignments(content, ['logdir', 'destination', 'file']);
 
 	if (length(found.destination) > 1)
-		return { ok: false, error: 'radiusd.conf 中存在多个 destination 设置，无法确定日志目标' };
+		return { ok: false, error: 'Multiple destination entries in radiusd.conf; unable to determine log target' };
 
 	if (length(found.file) > 1)
-		return { ok: false, error: 'radiusd.conf 中存在多个 file 设置，无法确定日志文件' };
+		return { ok: false, error: 'Multiple file entries in radiusd.conf; unable to determine log file' };
 
 	let destination = 'files';
 
@@ -1786,7 +1795,7 @@ function log_file_config() {
 			destination = parse_config_scalar(found.destination[0].raw);
 		}
 		catch (e) {
-			return { ok: false, error: '解析日志 destination 失败：' + error_message(e) };
+			return { ok: false, error: 'Failed to parse log destination: ' + error_message(e) };
 		}
 	}
 
@@ -1794,7 +1803,7 @@ function log_file_config() {
 		return {
 			ok: false,
 			destination,
-			error: `日志目标是 ${destination}，当前版本只支持读取文件日志`
+			error: `Log destination is ${destination}; only file logging is supported`
 		};
 
 	let logdir = '/var/log';
@@ -1804,13 +1813,13 @@ function log_file_config() {
 			logdir = parse_config_scalar(found.logdir[0].raw);
 		}
 		catch (e) {
-			return { ok: false, error: '解析 logdir 失败：' + error_message(e) };
+			return { ok: false, error: 'Failed to parse logdir: ' + error_message(e) };
 		}
 	}
 
 	if (logdir == '' || substr(logdir, 0, 1) != '/' ||
 	    index(logdir, '${') >= 0 || index(logdir, '%{') >= 0)
-		return { ok: false, error: 'radiusd.conf 中的 logdir 不是可直接使用的绝对路径' };
+		return { ok: false, error: 'logdir in radiusd.conf is not a direct absolute path' };
 
 	if (length(found.file) == 0) {
 		return {
@@ -1827,17 +1836,17 @@ function log_file_config() {
 		file = parse_config_scalar(found.file[0].raw);
 	}
 	catch (e) {
-		return { ok: false, error: '解析日志文件路径失败：' + error_message(e) };
+		return { ok: false, error: 'Failed to parse log file path: ' + error_message(e) };
 	}
 
 	if (file == '')
-		return { ok: false, error: 'radiusd.conf 中的日志文件路径为空' };
+		return { ok: false, error: 'Log file path in radiusd.conf is empty' };
 
 	if (index(file, '${logdir}') >= 0)
 		file = replace(file, '${logdir}', logdir);
 
 	if (index(file, '${') >= 0 || index(file, '%{') >= 0)
-		return { ok: false, error: '日志文件路径中使用了当前版本无法解析的变量' };
+		return { ok: false, error: 'Log file path contains an unsupported variable reference' };
 
 	if (substr(file, 0, 1) != '/')
 		file = logdir + '/' + file;
@@ -1876,7 +1885,7 @@ function get_log() {
 	if (r.rc != 0) {
 		const detail = trim(clip_output(r.output, 1024).text);
 
-		return failure(detail == '' ? '读取日志文件失败' : `读取日志文件失败：${detail}`);
+		return failure(detail == '' ? 'Failed to read log file' : `Failed to read log file: ${detail}`);
 	}
 
 	const out = clip_output(r.output, LOG_OUTPUT_LIMIT);
@@ -1891,15 +1900,6 @@ function get_log() {
 		lines: LOG_TAIL_LINES,
 		truncated: out.truncated
 	};
-}
-
-function to_uint(value) {
-	value = trim(to_string(value));
-
-	if (match(value, UINT_RE) == null)
-		return 0;
-
-	return int(value);
 }
 
 function parse_detail_value(value) {
@@ -2327,11 +2327,11 @@ function load_session_state(path, journal_path) {
 			data = json(content);
 		}
 		catch (e) {
-			die(`计费统计状态文件损坏：${path}`);
+			die(`Accounting state file is corrupted: ${path}`);
 		}
 
 		if (data == null || type(data) != 'object')
-			die(`计费统计状态文件损坏：${path}`);
+			die(`Accounting state file is corrupted: ${path}`);
 
 		state = {
 			version: DETAIL_STATE_VERSION,
@@ -2655,7 +2655,7 @@ function get_sessions_locked(settings) {
 	let deleted = 0;
 
 	if (!ensure_dir(settings.state_dir))
-		die(`无法创建计费统计目录：${settings.state_dir}`);
+		die(`Unable to create accounting directory: ${settings.state_dir}`);
 
 	for (let f in files) {
 		const entry = state.files[f.path];
@@ -2729,7 +2729,7 @@ function get_sessions_locked(settings) {
 		const ev = make_journal_event(state, changes);
 
 		if (!append_journal(settings.journal_path, ev))
-			die(`无法追加计费统计日志：${settings.journal_path}`);
+			die(`Unable to append accounting journal: ${settings.journal_path}`);
 
 		state.seq = ev.seq;
 	}
@@ -2762,7 +2762,7 @@ function get_sessions_locked(settings) {
 			const ev = { seq: to_uint(state.seq ?? 0) + 1, deleted_files: deleted_paths };
 
 			if (!append_journal(settings.journal_path, ev))
-				die(`无法追加计费统计日志：${settings.journal_path}`);
+				die(`Unable to append accounting journal: ${settings.journal_path}`);
 
 			state.seq = ev.seq;
 
@@ -2785,7 +2785,7 @@ function get_sessions_locked(settings) {
 
 	if (pruned || (jst != null && (jst.size ?? 0) >= JOURNAL_MAX_BYTES)) {
 		if (!compact_state(settings, state))
-			die(`无法保存计费统计状态：${settings.state_path}`);
+			die(`Unable to save accounting state: ${settings.state_path}`);
 	}
 
 	const remaining_files = [];
@@ -2813,7 +2813,7 @@ function get_sessions_locked(settings) {
 	for (let key in state.sessions) {
 		const s = state.sessions[key];
 		const actual_user = s.user ?? '';
-		const user = (actual_user != '') ? actual_user : '(未知用户)';
+		const user = (actual_user != '') ? actual_user : '(unknown user)';
 		const user_key = 'u:' + user;
 		let agg = user_map[user_key];
 
@@ -2907,12 +2907,12 @@ function get_sessions() {
 	const settings = session_settings();
 
 	if (!ensure_dir(settings.state_dir))
-		die(`无法创建计费统计目录：${settings.state_dir}`);
+		die(`Unable to create accounting directory: ${settings.state_dir}`);
 
 	const lock = acquire_session_lock(settings.state_dir);
 
 	if (lock == null)
-		die('计费统计正在处理中，请稍后重试');
+		die('Accounting update is currently in progress; retry shortly');
 
 	let result;
 
@@ -2937,10 +2937,10 @@ function clear_sessions_locked(settings) {
 		state.files[f.path] = { offset: f.size };
 
 	if (!ensure_dir(settings.state_dir))
-		die(`无法创建计费统计目录：${settings.state_dir}`);
+		die(`Unable to create accounting directory: ${settings.state_dir}`);
 
 	if (!compact_state(settings, state))
-		die(`无法保存计费统计状态：${settings.state_path}`);
+		die(`Unable to save accounting state: ${settings.state_path}`);
 
 	return {
 		ok: true,
@@ -2960,12 +2960,12 @@ function clear_sessions() {
 	const settings = session_settings();
 
 	if (!ensure_dir(settings.state_dir))
-		die(`无法创建计费统计目录：${settings.state_dir}`);
+		die(`Unable to create accounting directory: ${settings.state_dir}`);
 
 	const lock = acquire_session_lock(settings.state_dir);
 
 	if (lock == null)
-		die('计费统计正在处理中，请稍后重试');
+		die('Accounting update is currently in progress; retry shortly');
 
 	let result;
 
